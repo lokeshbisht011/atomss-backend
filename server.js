@@ -1,25 +1,24 @@
-const express = require('express');
-const http = require('http');
-const { Server } = require('socket.io');
-const { GameState } = require('./gameState');
+import express from "express";
+import { createServer } from "http";
+import { Server } from "socket.io";
+import { TICK_RATE, BROADCAST_RATE, PORT } from "./game/config.js";
+import { GameState } from "./game/GameState.js";
 
 const app = express();
-const server = http.createServer(app);
+const server = createServer(app);
 const io = new Server(server, {
   cors: {
-    origin: '*',
-    methods: ['GET', 'POST']
-  }
+    origin: "*",
+    methods: ["GET", "POST"],
+  },
 });
 
 const gameState = new GameState();
-const TICK_RATE = 60;
-const BROADCAST_RATE = 20;
 
 let lastUpdateTime = Date.now();
 let lastBroadcastTime = Date.now();
 
-setInterval(() => {
+const gameLoop = () => {
   const now = Date.now();
   const deltaTime = (now - lastUpdateTime) / 1000;
   lastUpdateTime = now;
@@ -27,74 +26,51 @@ setInterval(() => {
   gameState.update(deltaTime, io);
 
   if (now - lastBroadcastTime >= 1000 / BROADCAST_RATE) {
-    io.emit('gameState', gameState.getState());
+    for (const [id, socket] of io.sockets.sockets) {
+      const state = gameState.getState(id);
+      if (state) {
+        socket.emit("gameState", state);
+      }
+    }
     lastBroadcastTime = now;
   }
-}, 1000 / TICK_RATE);
+};
 
-io.on('connection', (socket) => {
-  console.log('Player connected:', socket.id);
+setInterval(gameLoop, 1000 / TICK_RATE);
 
-  socket.on('joinGame', (playerName) => {
-    const player = gameState.addPlayer(socket.id, playerName || 'Anonymous');
-    console.log(`Player ${playerName} joined as ${socket.id}`);
+io.on("connection", (socket) => {
+  console.log(`🟢 Player connected: ${socket.id}`);
 
-    socket.emit('joined', {
-      playerId: socket.id,
-      player: {
-        id: player.id,
-        name: player.name,
-        x: player.x,
-        y: player.y,
-        protons: player.protons,
-        neutrons: player.neutrons,
-        electrons: player.electrons
-      }
-    });
+  socket.on("joinGame", (playerName) => {
+    const player = gameState.addPlayer(socket.id, playerName || "Anonymous");
+    console.log(`👤 Player joined: ${playerName} (${socket.id})`);
 
-    io.emit('gameState', gameState.getState());
+    socket.emit("joined", { playerId: socket.id, playerX: player.x, playerY: player.y });
   });
 
-  socket.on('restartGame', () => {
+  socket.on("restartGame", () => {
     const player = gameState.resetPlayer(socket.id);
-    console.log(`Restarting game for ${socket.id}`);
+    console.log(`🔄 Restarting player: ${socket.id}`);
 
-    socket.emit('joined', {
-      playerId: socket.id,
-      player: {
-        id: player.id,
-        name: player.name,
-        x: player.x,
-        y: player.y,
-        protons: player.protons,
-        neutrons: player.neutrons,
-        electrons: player.electrons
-      }
-    });
-
-    io.emit('gameState', gameState.getState());
+    socket.emit("joined", { playerId: socket.id, playerX: player.x, playerY: player.y });
   });
 
-  socket.on('playerMove', (data) => {
+  socket.on("playerMove", (data) => {
     gameState.updatePlayer(socket.id, data);
   });
 
-  socket.on('shoot', (data) => {
+  socket.on("shoot", (data) => {
     const bullet = gameState.shootBullet(socket.id, data.x, data.y);
-    if (bullet) {
-      io.emit('bulletFired', bullet);
-    }
+    if (bullet) io.emit("bulletFired", bullet);
   });
 
-  socket.on('disconnect', () => {
-    console.log('Player disconnected:', socket.id);
+  socket.on("disconnect", () => {
+    console.log(`🔴 Player disconnected: ${socket.id}`);
     gameState.removePlayer(socket.id);
-    io.emit('playerLeft', socket.id);
-    io.emit('gameState', gameState.getState());
+    io.emit("playerLeft", socket.id);
   });
 });
 
-const PORT = process.env.PORT || 3001;
 server.listen(PORT, () => {
-  console.log(`Atom Arena server running on port ${PORT}`);
+  console.log(`🚀 Atom Arena server running on port ${PORT}`);
 });
